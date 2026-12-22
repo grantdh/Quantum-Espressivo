@@ -63,6 +63,16 @@ if [[ ! -f make.inc ]]; then
         FFT_LIBS="${FFT_FLAG}"
 fi
 
+# --- point the mirror at itself -------------------------------------------
+# configure writes the tree's absolute path (TOPDIR, BUILDDIR) into make.inc and the Wannier90
+# make.inc files. A mirror of a configured tree still names $QE_SRC_CLEAN there: make would read
+# that tree's modules and libraries, and build and clean its external libraries in it.
+for f in make.inc install/make_wannier90.inc external/wannier90/make.inc; do
+    if [[ -f "$f" ]]; then
+        sed -i.bak0 -E "s#^(TOPDIR|BUILDDIR)( *= *).*#\1\2${PWD}#" "$f"
+    fi
+done
+
 # --- force FFTW3 DFLAG + homebrew include if configure missed them --------
 if ! grep -q "__FFTW3" make.inc; then
     echo "[make.inc] injecting -D__FFTW3 into DFLAGS"
