@@ -14,11 +14,13 @@
 # Toolchain: Homebrew gcc-15/gfortran-15 behind Open MPI's wrappers, OpenBLAS, ScaLAPACK, FFTW.
 # The configure line and the make.inc edits are those of apple-bottom's 1.5.0 QE release check:
 # -D__FFTW3, Homebrew's include directory, cpp-15, threaded FFTW, and apple-bottom ahead of both
-# LAPACK_LIBS and BLAS_LIBS. FFLAGS stay configure's -O3 -g -fopenmp.
+# LAPACK_LIBS and BLAS_LIBS. FFLAGS and CFLAGS are configure's plus QE_ARCH_FLAGS (default
+# -mcpu=apple-m1+nofcma, as in scripts/common.sh).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 : "${QE_DIR:?}" "${AB_LIB:?}" "${AB_INC:?}" "${OUT:?}"
 JOBS="${JOBS:-8}"
+QE_ARCH_FLAGS="${QE_ARCH_FLAGS--mcpu=apple-m1+nofcma}"
 LOCK="${LOCK_BUILD:-}"
 export OMPI_CC=gcc-15 OMPI_FC=gfortran-15
 mkdir -p "$OUT"
@@ -55,7 +57,7 @@ if [ ! -f "$OUT/make.inc.configure" ]; then
   cp make.inc "$OUT/make.inc.configure"
 fi
 # The release check's edits. configure must have written what it wrote then, or we stop.
-val() { awk -v v="$1" '$1 == v && $2 == "=" { sub(/^[^=]*= */, ""); print; exit }' "$OUT/make.inc.configure"; }
+val() { awk -v v="$1" '$1 == v && $2 == "=" { sub(/^[^=]*= */, ""); print; exit }' "${2:-$OUT/make.inc.configure}"; }
 expect() {  # <variable> <value> [<another accepted value>]
   local v; v="$(val "$1")"
   [ "$v" = "$2" ] && return
@@ -67,7 +69,8 @@ expect IFLAGS '-I. -I$(TOPDIR)/include'
 expect CPP cpp
 expect FFT_LIBS '-L/opt/homebrew/lib -lfftw3'
 expect FFLAGS '-O3 -g -fallow-argument-mismatch -fopenmp'
-awk 'function set(v) { sub(/=.*/, "= " v) }
+awk -v arch="$QE_ARCH_FLAGS" 'function set(v) { sub(/=.*/, "= " v) }
+     ($1 == "FFLAGS" || $1 == "CFLAGS") && $2 == "=" && arch != "" { sub(/= */, "= " arch " ") }
      $1 == "DFLAGS" && $2 == "=" { set("-D__FFTW3 -D__MPI -D__MPI_MODULE -D__SCALAPACK") }
      $1 == "IFLAGS" && $2 == "=" { set("-I/opt/homebrew/include -I. -I$(TOPDIR)/include") }
      $1 == "CPP" && $2 == "=" { set("cpp-15") }
@@ -98,6 +101,10 @@ link() {  # <make.inc variant> <log>: make pw with make.inc.<variant>, leaving P
   $LOCK make pw -j"$JOBS" > "$OUT/$2" 2>&1 || { say "make pw ($1) failed, see $2"; exit 1; }
 }
 if [ ! -f "$OUT/pw.x.cpu" ]; then link cpu build-cpu.log; cp PW/src/pw.x "$OUT/pw.x.cpu"; manifest > "$OUT/objects-cpu.sha256"; fi
+# make does not recompile objects when make.inc changes, so a tree built earlier keeps its flags.
+n=$(otool -tv "$OUT/pw.x.cpu" | grep -c -E $'\tfc(mla|add)\\.' || true)  # as complex_insns in scripts/common.sh
+[[ "$QE_ARCH_FLAGS" != *nofcma* || "$n" -eq 0 ]] || { rm -f "$OUT/pw.x.cpu" "$OUT/objects-cpu.sha256"
+  say "pw.x.cpu held $n FCMLA/FCADD: $QE_DIR has objects compiled without $QE_ARCH_FLAGS; make veryclean there and rerun"; exit 1; }
 if [ ! -f "$OUT/pw.x.split" ]; then link split build-split.log; cp PW/src/pw.x "$OUT/pw.x.split"; manifest > "$OUT/objects-split.sha256"; fi
 cmp -s "$OUT/objects-cpu.sha256" "$OUT/objects-split.sha256" || { say "the split link changed objects other than pw.x"; exit 1; }
 link cpu build-relink-cpu.log  # leaves the tree linked as pw.x.cpu, which it must reproduce
@@ -113,7 +120,7 @@ fi
   echo "make.inc: configure output make.inc.configure; make.inc.cpu adds the release check's edits and"
   echo "  apple-bottom; make.inc.split adds qe_split.o in front of BLAS_LIBS. diff make.inc.cpu make.inc.split:"
   diff "$OUT/make.inc.cpu" "$OUT/make.inc.split" | sed 's/^/    /' || true
-  echo "  FFLAGS: $(val FFLAGS); CFLAGS: $(val CFLAGS)"
+  echo "  FFLAGS: $(val FFLAGS "$OUT/make.inc.cpu"); CFLAGS: $(val CFLAGS "$OUT/make.inc.cpu"); FCMLA/FCADD in pw.x.cpu: $n"
   echo "objects: one build (make pw -j$JOBS); pw.x.split relinks the same objects (objects-*.sha256 equal);"
   echo "  pw.x relinked with make.inc.cpu afterwards is $relink to pw.x.cpu"
   echo "qe_split.o: $(sha "$OUT/qe_split.o"), from split/qe_split.c $(sha "$HERE/qe_split.c")"

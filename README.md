@@ -27,6 +27,8 @@ The split works at the same interface. `split/qe_split.c`, linked into `pw.x` ah
 
 The scripts fetch apple-bottom 1.5.0 and one commit of QE's `develop` branch (`b6615c50`, 2026-10-30, which reports version 8.0dev), so that a build can be repeated. [`scripts/common.sh`](scripts/common.sh) holds these pins; `APPLE_BOTTOM_COMMIT` or `QE_COMMIT` in the environment overrides them. Each QE build records what it was made from in `PROVENANCE.txt`, next to its `bin/`.
 
+Every build compiles QE with `-mcpu=apple-m1+nofcma` (`QE_ARCH_FLAGS` in `scripts/common.sh`). GCC 14.3, 15.1 and 15.2 on Apple Silicon can drop a complex conjugate when they vectorise a loop with the ARMv8.3 complex-number instructions ([GCC bug 122408](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=122408)). A `pw.x` built with them gets hybrid-functional runs with ultrasoft or PAW potentials at k-points wrong. The flag costs no measurable time, and each build stops if `pw.x` still holds those instructions. The scripts added it on 21 December 2026; no input in this repository uses a hybrid functional.
+
 ### Prerequisites
 
 - macOS 14+ (Sonoma) with Xcode 16+ SDK

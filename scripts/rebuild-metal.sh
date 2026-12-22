@@ -7,7 +7,8 @@
 #   ./scripts/rebuild-metal.sh --skip-qe               # only rebuild the library
 #
 # Rebuilds libapplebottom.dylib in the checkout, runs its tests, and relinks
-# deps/qe/build-metal/bin/pw.x against it (a full build-qe-metal.sh if there is no build yet).
+# deps/qe/build-metal/bin/pw.x against it (a full build-qe-metal.sh if there is no build yet),
+# recompiling what QE_ARCH_FLAGS changes if the build was made with other flags.
 # pw.x loads the library through its rpath, so it needs no relink when it already links
 # against that checkout.
 
@@ -46,7 +47,8 @@ if [ ! -f "$BUILD_DIR/CMakeCache.txt" ]; then
 fi
 
 echo ""
-if grep -qxF "CMAKE_EXE_LINKER_FLAGS:STRING=$(ab_link_flags)" "$BUILD_DIR/CMakeCache.txt"; then
+if grep -qxF "CMAKE_EXE_LINKER_FLAGS:STRING=$(ab_link_flags)" "$BUILD_DIR/CMakeCache.txt" &&
+   grep -qxF "CMAKE_Fortran_FLAGS:STRING=$QE_ARCH_FLAGS" "$BUILD_DIR/CMakeCache.txt"; then
     echo "=== pw.x already links against $APPLE_BOTTOM_DIR/build: no relink needed ==="
 else
     echo "=== Relinking pw.x against $APPLE_BOTTOM_DIR/build ==="

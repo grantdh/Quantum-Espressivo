@@ -26,10 +26,11 @@ echo ""
 
 if [ -d "$BUILD_DIR" ]; then
     echo "Baseline build exists, skipping. Remove $BUILD_DIR to rebuild."
+    check_arch_flags "$BUILD_DIR/bin/pw.x" || exit 1
     exit 0
 fi
 
-build_pw "$BUILD_DIR" "${QE_CMAKE_ARGS[@]}" -DBLA_VENDOR=Apple || exit 1
+build_pw "$BUILD_DIR" -DBLA_VENDOR=Apple || exit 1
 
 echo ""
 echo "--- Verifying linkage ---"
