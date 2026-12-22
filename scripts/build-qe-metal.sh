@@ -31,7 +31,7 @@ echo "QE:           $QE_DIR"
 echo ""
 
 rm -rf "$BUILD_DIR"
-build_pw "$BUILD_DIR" "${QE_CMAKE_ARGS[@]}" -DBLA_VENDOR=Apple \
+build_pw "$BUILD_DIR" -DBLA_VENDOR=Apple \
     -DCMAKE_EXE_LINKER_FLAGS="$(ab_link_flags)" || exit 1
 
 echo ""

@@ -37,12 +37,13 @@ if [ -d "$BUILD_DIR" ]; then
 fi
 
 # Force CMake to find OpenBLAS, NOT Accelerate
-# Setting BLA_VENDOR=OpenBLAS and providing explicit paths
-build_pw "$BUILD_DIR" "${QE_CMAKE_ARGS[@]}" \
+# Setting BLA_VENDOR=OpenBLAS and providing explicit paths. Its CMAKE_C_FLAGS replaces
+# QE_CMAKE_ARGS's, so it repeats QE_ARCH_FLAGS.
+build_pw "$BUILD_DIR" \
     -DBLA_VENDOR=OpenBLAS \
     -DBLAS_LIBRARIES="${OPENBLAS_PREFIX}/lib/libopenblas.dylib" \
     -DLAPACK_LIBRARIES="${OPENBLAS_PREFIX}/lib/libopenblas.dylib" \
-    -DCMAKE_C_FLAGS="-I${OPENBLAS_PREFIX}/include" || exit 1
+    -DCMAKE_C_FLAGS="$QE_ARCH_FLAGS -I${OPENBLAS_PREFIX}/include" || exit 1
 
 write_provenance "$BUILD_DIR"
 

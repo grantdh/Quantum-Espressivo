@@ -17,10 +17,17 @@ QE_URL="${QE_URL:-https://gitlab.com/QEF/q-e.git}"
 QE_COMMIT="${QE_COMMIT:-b6615c50b360515ab52a376df5e5c76be285fc2e}"
 QE_DIR="${QE_DIR:-$ESPRESSIVO_ROOT/deps/qe}"
 
-# CMake settings shared by the QE builds, so that they differ only in their BLAS.
+# Every QE build turns off the ARMv8.3 complex-number instructions (FCMLA/FCADD): GCC 14.3, 15.1
+# and 15.2 can drop the conjugate in conjg(a(i))*invariant with them (GCC PR 122408; see README).
+# A GCC with the fix (14.4, 15.3, 16) needs no flag: QE_ARCH_FLAGS= (empty) drops it.
+QE_ARCH_FLAGS="${QE_ARCH_FLAGS--mcpu=apple-m1+nofcma}"
+
+# CMake settings shared by the QE builds, so that they differ only in their BLAS; build_pw passes them.
 QE_CMAKE_ARGS=(
     -DCMAKE_Fortran_COMPILER=gfortran
     -DCMAKE_C_COMPILER=gcc-15
+    -DCMAKE_Fortran_FLAGS="$QE_ARCH_FLAGS"
+    -DCMAKE_C_FLAGS="$QE_ARCH_FLAGS"
     -DQE_ENABLE_OPENMP=ON
     -DCMAKE_BUILD_TYPE=Release
 )
@@ -64,15 +71,35 @@ ab_link_flags() {
     echo "-L$APPLE_BOTTOM_DIR/build -Wl,-rpath,$APPLE_BOTTOM_DIR/build -lapplebottom"
 }
 
-# build_pw BUILD_DIR [CMAKE_ARGS...]: configure QE_DIR into BUILD_DIR (reconfiguring an existing
-# one) and build pw.x, logging to BUILD_DIR/cmake.log and BUILD_DIR/build.log. Call it as
-# "build_pw ... || exit 1": it reports a failure and returns 1.
+# complex_insns BINARY: how many FCMLA and FCADD instructions BINARY holds (see QE_ARCH_FLAGS).
+complex_insns() {
+    otool -tv "$1" | grep -c -E $'\tfc(mla|add)\\.' || true
+}
+
+# check_arch_flags BINARY: with +nofcma in QE_ARCH_FLAGS, fail if BINARY still holds FCMLA or
+# FCADD: some of its objects were compiled without the flag.
+check_arch_flags() {
+    local n
+    [[ "$QE_ARCH_FLAGS" == *nofcma* ]] || return 0
+    n=$(complex_insns "$1")
+    if [ "$n" -ne 0 ]; then
+        echo "ERROR: $1 holds $n FCMLA/FCADD instructions although QE_ARCH_FLAGS is $QE_ARCH_FLAGS:"
+        echo "       objects compiled without the flag were reused. Remove the build and build again."
+        return 1
+    fi
+}
+
+# build_pw BUILD_DIR [CMAKE_ARGS...]: configure QE_DIR into BUILD_DIR with QE_CMAKE_ARGS and
+# CMAKE_ARGS (reconfiguring an existing one; CMake then recompiles what changed flags affect) and
+# build pw.x, logging to BUILD_DIR/cmake.log and BUILD_DIR/build.log. Call it as
+# "build_pw ... || exit 1": it reports a failure, or a pw.x that check_arch_flags rejects, and
+# returns 1.
 build_pw() {
     local dir="$1"
     shift
     mkdir -p "$dir"
     echo "Configuring (log: $dir/cmake.log)..."
-    if ! cmake -S "$QE_DIR" -B "$dir" "$@" > "$dir/cmake.log" 2>&1; then
+    if ! cmake -S "$QE_DIR" -B "$dir" "${QE_CMAKE_ARGS[@]}" "$@" > "$dir/cmake.log" 2>&1; then
         tail -30 "$dir/cmake.log"
         echo "ERROR: CMake failed; see $dir/cmake.log"
         return 1
@@ -83,6 +110,7 @@ build_pw() {
         echo "ERROR: the pw.x build failed; see $dir/build.log"
         return 1
     fi
+    check_arch_flags "$dir/bin/pw.x"
 }
 
 # links_apple_bottom BINARY: whether BINARY loads libapplebottom.dylib.
@@ -119,6 +147,7 @@ write_provenance() {
             echo "apple-bottom at link time: $(git_desc "$APPLE_BOTTOM_DIR") ($APPLE_BOTTOM_DIR)"
             echo "link: $(ab_link_flags), ahead of the BLAS"
         fi
+        echo "flags: ${QE_ARCH_FLAGS:-(none)} (Fortran and C); FCMLA/FCADD in pw.x: $(complex_insns "$1/bin/pw.x")"
         echo "gfortran: $(gfortran --version | head -1)"
         echo "gcc-15: $(gcc-15 --version | head -1)"
         echo "mpi: $(mpirun --version 2>/dev/null | head -1)"

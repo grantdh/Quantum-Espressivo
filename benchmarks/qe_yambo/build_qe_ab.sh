@@ -34,6 +34,7 @@ else
     echo "[mirror] cp -a ${QE_SRC_CLEAN} -> ${QE_BUILD_DIR}"
     mkdir -p "$(dirname "${QE_BUILD_DIR}")"
     cp -a "${QE_SRC_CLEAN}" "${QE_BUILD_DIR}"
+    FRESH_MIRROR=1
 fi
 
 cd "${QE_BUILD_DIR}"
@@ -121,6 +122,10 @@ LD               := mpif90
 LDFLAGS          := \$(LDFLAGS) \$(APPLE_BOTTOM_LIBS) \$(AB_SCALAPACK_LIBS) \$(MPI_LINK_LIBS)
 override QELIBS  += \$(APPLE_BOTTOM_LIBS) \$(AB_SCALAPACK_LIBS) \$(MPI_LINK_LIBS)
 
+# QE_ARCH_FLAGS (scripts/common.sh): no FCMLA/FCADD, for GCC PR 122408.
+FFLAGS           += ${QE_ARCH_FLAGS}
+CFLAGS           += ${QE_ARCH_FLAGS}
+
 # Keep the stock BLAS/LAPACK vars populated so internal QE rules don't break,
 # but prepend apple-bottom so QE's zgemm_ / dgemm_ calls resolve to it before
 # OpenBLAS. QE's source is not patched: linking is all it takes.
@@ -131,6 +136,12 @@ LD_LIBS          := \$(MPI_LINK_LIBS)
 EOF
 
 # --- build ----------------------------------------------------------------
+# A fresh mirror carries the clean tree's objects, compiled with that tree's flags. An existing
+# build is not cleaned here: make clean removes every program in it, not only pw.x.
+if [[ -n "${FRESH_MIRROR:-}" ]]; then
+    echo "[make] clean (fresh mirror)"
+    make clean > /dev/null
+fi
 NPROC="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 echo "[make] pw ( -j${NPROC} )"
 make -j"${NPROC}" pw 2>&1 | tail -30
@@ -146,6 +157,12 @@ if [[ -x bin/pw.x ]]; then
     # With QE unpatched, the link order alone sends the GEMMs to apple-bottom.
     echo "[verify] where dgemm_ and zgemm_ bind"
     check_gemm_bindings bin/pw.x || exit 1
+    echo "[verify] no FCMLA/FCADD (QE_ARCH_FLAGS)"
+    check_arch_flags bin/pw.x || {
+        echo "       (Removing ${QE_BUILD_DIR}, or make clean in it, removes every program there;"
+        echo "       this script rebuilds only pw.x.)"
+        exit 1
+    }
     echo ""
     echo "✓ QE+apple-bottom build complete: ${QE_BUILD_DIR}/bin/pw.x"
 else
